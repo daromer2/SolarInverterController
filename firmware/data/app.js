@@ -111,6 +111,7 @@ document.querySelectorAll("nav button").forEach((b) =>
     b.classList.add("active");
     $("#page-" + b.dataset.page).classList.add("visible");
     if (b.dataset.page === "set") loadSettings();
+    if (b.dataset.page === "ctl" && !wiz.dirty && device) wizFill();  // refresh from live state
   })
 );
 
@@ -158,6 +159,7 @@ async function loadDevice() {
 
   renderDpGrid();
   renderControls();
+  initAcWizard();
 }
 
 function renderDpGrid() {
@@ -276,7 +278,26 @@ const CUR_ALIASES = {
   ng_relay: "flag_ng_relay",
 };
 
+const hhmm = (s) => (typeof s === "string" && /^\d{4}$/.test(s) ? `${s.slice(0, 2)}:${s.slice(2)}` : s);
+
+/* Settings that span several readback fields get a combined display value. */
+function compositeCur(key) {
+  if (key === "ac_charge_time" && state.ac_charge_start1 !== undefined) {
+    let v = `${hhmm(state.ac_charge_start1)}-${hhmm(state.ac_charge_end1)}`;
+    if (state.ac_charge_start2 && !(state.ac_charge_start2 === "0000" && state.ac_charge_end2 === "0000"))
+      v += `, ${hhmm(state.ac_charge_start2)}-${hhmm(state.ac_charge_end2)}`;
+    return v;
+  }
+  if (key === "ac_keep_voltage" && state.bats_ac_keep_voltage !== undefined) {
+    const v = fmtVal(state.bats_ac_keep_voltage, 1) + " V";
+    return state.bats_ac_keep_enabled >= 1 ? `on, ${v}` : `off (${v})`;
+  }
+  return undefined;
+}
+
 function curValue(key) {
+  const c = compositeCur(key);
+  if (c !== undefined) return c;
   for (const k of [key, CUR_ALIASES[key], "bats_" + key, "flag_" + key]) {
     if (k && state[k] !== undefined) return state[k];
   }
@@ -307,7 +328,7 @@ function renderControls() {
         input = `<input type="number" id="in-${s.key}" min="${s.min}" max="${s.max}" step="${s.step}">
                  <button class="act" data-key="${s.key}">Set</button>`;
       } else {
-        input = `<input type="text" id="in-${s.key}" placeholder="value">
+        input = `<input type="text" id="in-${s.key}" placeholder="${s.placeholder || "value"}">
                  <button class="act" data-key="${s.key}">Set</button>`;
       }
       row.innerHTML = `<label>${s.label}${s.unit ? ` <span style="color:var(--muted)">(${s.unit})</span>` : ""}</label>
@@ -455,7 +476,177 @@ function onCtlGetResult(m) {
   return true;
 }
 
+/* ---------------- cheap-hours AC charging wizard (MPI) ---------------- */
+
+const wiz = { step: 0, pending: new Map(), plan: [] };
+const WIZ_STEPS = 4;
+
+function wizShow(step) {
+  wiz.step = Math.max(0, Math.min(WIZ_STEPS - 1, step));
+  document.querySelectorAll("#acwiz .wiz-page").forEach((p) => { p.hidden = +p.dataset.step !== wiz.step; });
+  document.querySelectorAll("#wiz-steps li").forEach((li) => {
+    const n = +li.dataset.step;
+    li.classList.toggle("active", n === wiz.step);
+    li.classList.toggle("done", n < wiz.step);
+  });
+  $("#wiz-back").disabled = wiz.step === 0;
+  $("#wiz-next").hidden = wiz.step === WIZ_STEPS - 1;
+  $("#wiz-apply").hidden = wiz.step !== WIZ_STEPS - 1;
+  if (wiz.step === 1) wizAmpsInfo();
+  if (wiz.step === 2) wizVoltInfo();
+  if (wiz.step === WIZ_STEPS - 1) wizRenderPlan();
+}
+
+function wizFill() {
+  const t = (s) => (s && /^\d{4}$/.test(s) ? hhmm(s) : "");
+  $("#wiz-s1").value = t(state.ac_charge_start1);
+  $("#wiz-e1").value = t(state.ac_charge_end1);
+  const w2 = state.ac_charge_start2 && !(state.ac_charge_start2 === "0000" && state.ac_charge_end2 === "0000");
+  $("#wiz-w2on").checked = !!w2;
+  $("#wiz-s2").value = w2 ? t(state.ac_charge_start2) : "";
+  $("#wiz-e2").value = w2 ? t(state.ac_charge_end2) : "";
+  $("#wiz-s2").disabled = $("#wiz-e2").disabled = !w2;
+  if (state.bats_max_ac_charge_current !== undefined) $("#wiz-amps").value = state.bats_max_ac_charge_current;
+  if (state.bats_ac_keep_voltage !== undefined) $("#wiz-volt").value = Number(state.bats_ac_keep_voltage).toFixed(1);
+  $("#wiz-keepon").checked = state.bats_ac_keep_enabled >= 1;
+  $("#wiz-cur-acct").textContent = state.ac_charge_start1 !== undefined
+    ? `Inverter currently has: ${compositeCur("ac_charge_time")}`
+    : "Current windows not read yet. Press \"Get from device\" above, then \"Reload current\".";
+}
+
+function wizAmpsInfo() {
+  const el = $("#wiz-amps-info");
+  const max = state.bats_max_charge_current;
+  const a = parseFloat($("#wiz-amps").value);
+  el.className = "wiz-note";
+  if (max === undefined) { el.textContent = ""; return; }
+  if (a > max) {
+    el.className = "wiz-note warn";
+    el.textContent = `Higher than the battery max charge current (${fmtVal(max, 1)} A). The inverter will cap total charging at ${fmtVal(max, 1)} A.`;
+  } else {
+    el.textContent = `Battery max charge current (solar + AC) is ${fmtVal(max, 1)} A.`;
+  }
+}
+
+function wizVoltInfo() {
+  const parts = [];
+  if (state.battery_voltage !== undefined) parts.push(`battery now ${fmtVal(state.battery_voltage, 1)} V`);
+  if (state.bats_cv_voltage !== undefined) parts.push(`C.V. ${fmtVal(state.bats_cv_voltage, 1)} V`);
+  if (state.bats_float_voltage !== undefined) parts.push(`float ${fmtVal(state.bats_float_voltage, 1)} V`);
+  $("#wiz-volt-info").textContent = parts.length ? "For reference: " + parts.join(", ") + "." : "";
+}
+
+const pad2 = (n) => String(n).padStart(2, "0");
+
+/* Validates the form and builds [{key, value, label}] — or returns an error. */
+function wizBuildPlan() {
+  const s1 = $("#wiz-s1").value, e1 = $("#wiz-e1").value;
+  if (!s1 || !e1) return { error: "Set a start and end time for window 1.", step: 0 };
+  let windows = `${s1}-${e1}`;
+  if ($("#wiz-w2on").checked) {
+    const s2 = $("#wiz-s2").value, e2 = $("#wiz-e2").value;
+    if (!s2 || !e2) return { error: "Set a start and end time for window 2, or untick it.", step: 0 };
+    windows += `,${s2}-${e2}`;
+  }
+  const amps = parseFloat($("#wiz-amps").value);
+  if (!(amps >= 0 && amps <= 200)) return { error: "AC charge current must be 0–200 A.", step: 1 };
+  const volt = parseFloat($("#wiz-volt").value);
+  const keep = $("#wiz-keepon").checked;
+  if (keep && !(volt >= 40 && volt <= 60)) return { error: "Voltage must be 40.0–60.0 V.", step: 2 };
+
+  const plan = [];
+  if ($("#wiz-clock").checked) {
+    const d = new Date();
+    const v = `${pad2(d.getFullYear() % 100)}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}` +
+              `${pad2(d.getHours())}${pad2(d.getMinutes())}${pad2(d.getSeconds())}`;
+    plan.push({ key: "date_time", value: v, label: "Inverter clock", show: d.toLocaleString(), fresh: true });
+  }
+  plan.push({ key: "ac_charge_time", value: windows, label: "AC charge windows", show: windows.replace(",", ", ") });
+  plan.push({ key: "max_ac_charge_current", value: amps.toFixed(1), label: "Max AC charge current", show: `${amps.toFixed(1)} A` });
+  // keep-voltage off still needs a valid voltage on the wire: reuse the current one
+  const v = volt >= 40 && volt <= 60 ? volt : (state.bats_ac_keep_voltage >= 40 ? state.bats_ac_keep_voltage : 54);
+  plan.push({ key: "ac_keep_voltage", value: `${keep ? 1 : 0},${Number(v).toFixed(1)}`,
+              label: "AC charge up to voltage", show: keep ? `on, ${Number(v).toFixed(1)} V` : "off (charge to C.V.)" });
+  if ($("#wiz-acen").checked) plan.push({ key: "ac_charge", value: "1", label: "AC charges battery", show: "on" });
+  return { plan };
+}
+
+function wizRenderPlan() {
+  const r = wizBuildPlan();
+  const tbl = $("#wiz-plan");
+  if (r.error) {
+    tbl.innerHTML = `<tr><td class="state bad">${r.error}</td></tr>`;
+    $("#wiz-apply").disabled = true;
+    return;
+  }
+  wiz.plan = r.plan;
+  $("#wiz-apply").disabled = false;
+  tbl.innerHTML = r.plan.map((p, i) =>
+    `<tr><td>${p.label}</td><td class="val">${p.show}</td><td class="st state" id="wiz-st-${i}"></td></tr>`).join("");
+}
+
+function wizWaitResult(id, ms) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { wiz.pending.delete(id); resolve({ status: "no reply" }); }, ms);
+    wiz.pending.set(id, (m) => { clearTimeout(timer); resolve(m); });
+  });
+}
+
+async function wizApply() {
+  const r = wizBuildPlan();
+  if (r.error) { toast(r.error, "bad"); wizShow(r.step); return; }
+  wiz.plan = r.plan;
+  wizRenderPlan();
+  $("#wiz-apply").disabled = $("#wiz-back").disabled = true;
+  let okAll = true;
+  for (let i = 0; i < wiz.plan.length; i++) {
+    const p = wiz.plan[i];
+    const st = $("#wiz-st-" + i);
+    st.textContent = "sending…"; st.className = "st state pend";
+    // the clock value is generated at send time so it isn't stale
+    if (p.fresh) {
+      const d = new Date();
+      p.value = `${pad2(d.getFullYear() % 100)}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}` +
+                `${pad2(d.getHours())}${pad2(d.getMinutes())}${pad2(d.getSeconds())}`;
+    }
+    let res;
+    try {
+      const j = await (await post("/api/cmd", { key: p.key, value: p.value })).json();
+      res = j.accepted ? await wizWaitResult(j.id, 15000) : { status: j.error || "rejected" };
+    } catch (e) {
+      res = { status: "error" };
+    }
+    const ok = res.status === "ok";
+    st.textContent = ok ? "✓ accepted" : res.status === "nak" ? "✗ refused by inverter" : "✗ " + res.status;
+    st.className = "st state " + (ok ? "ok" : "bad");
+    if (!ok) { okAll = false; break; }
+  }
+  $("#wiz-apply").disabled = $("#wiz-back").disabled = false;
+  toast(okAll ? "AC charging schedule applied" : "Stopped: a setting was not accepted", okAll ? "ok" : "bad");
+}
+
+function initAcWizard() {
+  const card = $("#acwiz");
+  card.hidden = !(device && device.sets.some((s) => s.key === "ac_charge_time") &&
+                  device.sets.some((s) => s.key === "ac_keep_voltage"));
+  if (card.hidden || card._init) { if (!card.hidden) wizFill(); return; }
+  card._init = true;
+  card.addEventListener("input", () => { wiz.dirty = true; });
+  $("#wiz-w2on").addEventListener("change", (e) => { $("#wiz-s2").disabled = $("#wiz-e2").disabled = !e.target.checked; });
+  $("#wiz-amps").addEventListener("input", wizAmpsInfo);
+  $("#wiz-back").addEventListener("click", () => wizShow(wiz.step - 1));
+  $("#wiz-next").addEventListener("click", () => wizShow(wiz.step + 1));
+  $("#wiz-apply").addEventListener("click", wizApply);
+  $("#wiz-reload").addEventListener("click", () => { wiz.dirty = false; wizFill(); toast("Filled from the inverter's current settings"); });
+  document.querySelectorAll("#wiz-steps li").forEach((li) =>
+    li.addEventListener("click", () => wizShow(+li.dataset.step)));
+  wizFill();
+  wizShow(0);
+}
+
 function onCmdResult(m) {
+  const w = wiz.pending.get(m.id);
+  if (w) { wiz.pending.delete(m.id); w(m); return; }  // wizard shows its own status
   if (onCtlGetResult(m)) return;
   if (m.key) {
     const st = document.getElementById("st-" + m.key);

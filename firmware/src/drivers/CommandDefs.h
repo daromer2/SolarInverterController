@@ -49,6 +49,9 @@ enum class ArgKind : uint8_t {
     Enum,     // index (or enumValues[index]) formatted into fmt: "POP%02d"
     Bool,     // fmt is "trueCmd|falseCmd", e.g. "PEa|PDa" or "LON1|LON0"
     String,   // free-form argument appended via "%s" (advanced commands)
+    TimeWindows, // 1-2 HH:MM time windows → "HHMM,HHMM,HHMM,HHMM" via "%s" (PI17 ACCT)
+    FlagDeci,    // "enable,value" e.g. "1,54.0" → fmt "%d,%04d" with value*10;
+                 // min/max/step validate the value (PI17 ACCB)
 };
 
 struct SetCommandDef {

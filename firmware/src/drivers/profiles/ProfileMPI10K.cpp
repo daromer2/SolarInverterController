@@ -148,6 +148,14 @@ const FieldDef MPI_FPADJ_F[] = {
     FLD("feed_calibration_t",  "Feed calibration T",      "W", Int, 1, "power"),
 };
 
+// --- ACCT: AC charge time windows (HHMM each; 0000,0000 = window unused) -------
+const FieldDef MPI_ACCT_F[] = {
+    FLD("ac_charge_start1", "AC charge window 1 start", "", Str, 1, nullptr),
+    FLD("ac_charge_end1",   "AC charge window 1 end",   "", Str, 1, nullptr),
+    FLD("ac_charge_start2", "AC charge window 2 start", "", Str, 1, nullptr),
+    FLD("ac_charge_end2",   "AC charge window 2 end",   "", Str, 1, nullptr),
+};
+
 const FieldDef MPI_GPMP_F[] = { FLD("feed_grid_max_power", "Max feed-to-grid power", "W", Int, 1, "power") };
 const FieldDef MPI_ET_F[]   = { FLD("total_generated_energy", "Total generated energy", "Wh", Int, 1, "energy") };
 const FieldDef MPI_ID_F[]   = { FLD("serial_number", "Serial number", "", Str, 1, nullptr) };
@@ -163,6 +171,7 @@ const QueryCommandDef MPI_QUERIES[] = {
     {"BATS",  40, 60000, ParseKind::Positional, MPI_BATS_F,  sizeof(MPI_BATS_F)/sizeof(FieldDef)},
     {"FPADJ", 20, 10000, ParseKind::Positional, MPI_FPADJ_F, sizeof(MPI_FPADJ_F)/sizeof(FieldDef)},
     {"GPMP",  3,  30000, ParseKind::Positional, MPI_GPMP_F,  1},
+    {"ACCT",  9,  60000, ParseKind::Positional, MPI_ACCT_F,  sizeof(MPI_ACCT_F)/sizeof(FieldDef)},
     {"ET",    5,  60000, ParseKind::Positional, MPI_ET_F,    1},
     {"ID",    10, 0,     ParseKind::Positional, MPI_ID_F,    1},
     {"VFW",   5,  0,     ParseKind::Positional, MPI_VFW_F,   1},
@@ -217,8 +226,13 @@ const SetCommandDef MPI_SETS[] = {
      0, 0, 0, nullptr, nullptr, 0, "BATS"},
     {"battery_discharge_max_current", "Discharge max current (hybrid)", "Battery", "A", "BDCM%04d", ArgKind::Int,
      0, 999, 1, nullptr, nullptr, 0, "BATS"},
-    {"ac_charge_time", "AC charge time window (HHMM-HHMM)", "Battery", "", "ACCT%s", ArgKind::String,
-     0, 0, 0, nullptr, nullptr, 0, nullptr},
+    // ^S024ACCTaaaa,bbbb,cccc,dddd — two windows; accepts "22:00-06:00" or
+    // "22:00-06:00,13:00-15:00" and normalizes (second window → 0000,0000).
+    {"ac_charge_time", "AC charge time windows", "Battery", "", "ACCT%s", ArgKind::TimeWindows,
+     0, 0, 0, nullptr, nullptr, 0, "ACCT"},
+    // ^S016ACCBa,bbbb — AC charger keep battery voltage (enable, 0.1V, 40-60V)
+    {"ac_keep_voltage", "AC charger keep battery voltage", "Battery", "V", "ACCB%d,%04d", ArgKind::FlagDeci,
+     40, 60, 0.1f, nullptr, nullptr, 0, "BATS"},
 
     // Flags
     {"mute_buzzer", "Mute buzzer", "Flags", "", "PA1|PA0", ArgKind::Bool,

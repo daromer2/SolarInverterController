@@ -134,6 +134,44 @@ void test_pv_power_floor()
     state.setPvPowerFloor(0);
 }
 
+// ---- MPI AC charge schedule: ACCT windows + ACCB keep voltage ----------------------
+void test_mpi_ac_charge_schedule()
+{
+    char out[SET_WIRE_MAX];
+    const SetCommandDef* t = setter(PROFILE_MPI10K, "ac_charge_time");
+    TEST_ASSERT_EQUAL(int(SetError::Ok), int(formatSetCommand(*t, "22:00-06:00", out)));
+    TEST_ASSERT_EQUAL_STRING("ACCT2200,0600,0000,0000", out);
+    TEST_ASSERT_EQUAL(int(SetError::Ok), int(formatSetCommand(*t, "22:00-06:00,13:30-15:00", out)));
+    TEST_ASSERT_EQUAL_STRING("ACCT2200,0600,1330,1500", out);
+    TEST_ASSERT_EQUAL(int(SetError::Ok), int(formatSetCommand(*t, "2200,0600,0000,0000", out)));
+    TEST_ASSERT_EQUAL_STRING("ACCT2200,0600,0000,0000", out);
+    TEST_ASSERT_EQUAL(int(SetError::Ok), int(formatSetCommand(*t, "1-5", out)));
+    TEST_ASSERT_EQUAL_STRING("ACCT0100,0500,0000,0000", out);
+    TEST_ASSERT_EQUAL(int(SetError::BadValue), int(formatSetCommand(*t, "25:00-06:00", out)));
+    TEST_ASSERT_EQUAL(int(SetError::BadValue), int(formatSetCommand(*t, "22:00", out)));
+    TEST_ASSERT_EQUAL(int(SetError::BadValue), int(formatSetCommand(*t, "22:61-06:00", out)));
+    TEST_ASSERT_EQUAL(int(SetError::BadValue), int(formatSetCommand(*t, "a-b", out)));
+
+    const SetCommandDef* k = setter(PROFILE_MPI10K, "ac_keep_voltage");
+    TEST_ASSERT_EQUAL(int(SetError::Ok), int(formatSetCommand(*k, "1,54.0", out)));
+    TEST_ASSERT_EQUAL_STRING("ACCB1,0540", out);
+    TEST_ASSERT_EQUAL(int(SetError::Ok), int(formatSetCommand(*k, "off,52.5", out)));
+    TEST_ASSERT_EQUAL_STRING("ACCB0,0525", out);
+    TEST_ASSERT_EQUAL(int(SetError::Ok), int(formatSetCommand(*k, "53", out)));
+    TEST_ASSERT_EQUAL_STRING("ACCB1,0530", out);
+    TEST_ASSERT_EQUAL(int(SetError::OutOfRange), int(formatSetCommand(*k, "1,65.0", out)));
+    TEST_ASSERT_EQUAL(int(SetError::BadValue), int(formatSetCommand(*k, "x,54", out)));
+
+    // ACCT readback parses into four window fields
+    state.bindProfile(&PROFILE_MPI10K);
+    const QueryCommandDef* q = query(PROFILE_MPI10K, "ACCT");
+    const char* payload = "2200,0600,0000,0000";
+    parseFields(*q, payload, strlen(payload), state, 1000);
+    TEST_ASSERT_EQUAL_STRING("2200", state.find("ac_charge_start1")->str);
+    TEST_ASSERT_EQUAL_STRING("0600", state.find("ac_charge_end1")->str);
+    TEST_ASSERT_EQUAL_STRING("0000", state.find("ac_charge_end2")->str);
+}
+
 // ---- Set command formatting -------------------------------------------------------
 void test_set_formatting()
 {
@@ -230,6 +268,7 @@ int main(int, char**)
     RUN_TEST(test_pip_qmod_and_qflag);
     RUN_TEST(test_pcm_qpigs_parse);
     RUN_TEST(test_pv_power_floor);
+    RUN_TEST(test_mpi_ac_charge_schedule);
     RUN_TEST(test_set_formatting);
     RUN_TEST(test_scheduler_priorities);
     return UNITY_END();

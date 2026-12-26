@@ -56,6 +56,57 @@
       <pre id="ctlraw" class="ctlraw" hidden></pre>
       <div id="controls"></div>
     </div>
+
+    <div class="card" id="acwiz" hidden>
+      <h2>Cheap-hours AC charging</h2>
+      <p class="wiz-intro">Charge the battery from the grid during cheap hours, at a set current,
+        optionally only up to a voltage. Set it up step by step; nothing is sent until you press Apply.</p>
+      <ol class="wiz-steps" id="wiz-steps">
+        <li data-step="0">When</li><li data-step="1">Current</li><li data-step="2">Up to</li><li data-step="3">Review</li>
+      </ol>
+
+      <div class="wiz-page" data-step="0">
+        <div class="wiz-row"><label>Window 1</label>
+          <input type="time" id="wiz-s1"> <span>to</span> <input type="time" id="wiz-e1"></div>
+        <div class="wiz-row"><label><input type="checkbox" id="wiz-w2on"> Second window</label>
+          <input type="time" id="wiz-s2" disabled> <span>to</span> <input type="time" id="wiz-e2" disabled></div>
+        <div class="wiz-row"><label><input type="checkbox" id="wiz-clock"> Set the inverter clock to this browser's time</label></div>
+        <p class="wiz-note">The windows use the inverter's own clock. If the inverter's clock is
+          wrong, charging starts at the wrong time, so sync it if you're unsure. A window can
+          pass midnight (e.g. 22:00 to 06:00).</p>
+        <p class="wiz-note" id="wiz-cur-acct"></p>
+      </div>
+
+      <div class="wiz-page" data-step="1" hidden>
+        <div class="wiz-row"><label>AC charge current</label>
+          <input type="number" id="wiz-amps" min="0" max="200" step="0.1"> <span>A</span></div>
+        <p class="wiz-note" id="wiz-amps-info"></p>
+        <div class="wiz-row"><label><input type="checkbox" id="wiz-acen" checked> Turn on "AC charges battery"</label></div>
+        <p class="wiz-note">Without this, the inverter won't charge from the grid at all, even inside the windows.</p>
+      </div>
+
+      <div class="wiz-page" data-step="2" hidden>
+        <div class="wiz-row"><label><input type="checkbox" id="wiz-keepon"> Only charge from AC up to a voltage</label>
+          <input type="number" id="wiz-volt" min="40" max="60" step="0.1"> <span>V</span></div>
+        <p class="wiz-note">Uses the inverter's "AC charger keep battery voltage" setting (<code>ACCB</code>):
+          the grid charger brings the battery up to this voltage and holds it there instead of charging
+          all the way to the C.V. voltage. Solar charging still uses the normal charge voltages.
+          If this is off, AC charging goes up to the normal C.V. voltage.</p>
+        <p class="wiz-note" id="wiz-volt-info"></p>
+      </div>
+
+      <div class="wiz-page" data-step="3" hidden>
+        <p class="wiz-note">These settings will be sent to the inverter in this order:</p>
+        <table class="wiz-plan" id="wiz-plan"></table>
+      </div>
+
+      <div class="wiz-nav">
+        <button class="act" id="wiz-back">Back</button>
+        <button class="act" id="wiz-next">Next</button>
+        <button class="act" id="wiz-apply" hidden>Apply</button>
+        <button class="act" id="wiz-reload" title="Fill the form from the inverter's current settings">Reload current</button>
+      </div>
+    </div>
   </section>
 
   <!-- ================= console ================= -->

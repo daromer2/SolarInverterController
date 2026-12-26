@@ -97,6 +97,16 @@ void WebApp::setupApi()
             }
             case ArgKind::Bool:   o["type"] = "bool"; break;
             case ArgKind::String: o["type"] = "text"; break;
+            case ArgKind::TimeWindows:
+                o["type"] = "text";
+                o["placeholder"] = "22:00-06:00 or 22:00-06:00,13:00-15:00";
+                break;
+            case ArgKind::FlagDeci:
+                o["type"] = "text";
+                o["placeholder"] = "1,54.0 (on) / 0,54.0 (off)";
+                o["min"] = sd.min;
+                o["max"] = sd.max;
+                break;
             case ArgKind::None:   o["type"] = "action"; break;
             default:
                 o["type"] = "number";
